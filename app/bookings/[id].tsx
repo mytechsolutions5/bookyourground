@@ -682,23 +682,11 @@ export default function BookingDetailsScreen() {
                       </Text>
                     </View>
 
-                    <View style={styles.summaryRow}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Text style={styles.summaryLabel}>Platform fee</Text>
-                        <View style={styles.gstTagSmall}>
-                          <Text style={styles.gstTagTextSmall}>inc. GST</Text>
-                        </View>
-                      </View>
-                      <Text style={[styles.summaryValue, { color: '#EF4444' }]}>
-                        -{formatCurrency(debugOwnerPlatformFee)}
-                      </Text>
-                    </View>
-
                     <View style={styles.divider} />
                     <View style={styles.totalRow}>
-                      <Text style={styles.totalLabel}>Total Receivable</Text>
+                      <Text style={styles.totalLabel}>Total Payment</Text>
                       <Text style={styles.totalValue}>
-                        {formatCurrency(debugVenuePrice - (isPlatformFeeOff ? 0 : debugOwnerPlatformFee))}
+                        {formatCurrency(debugVenuePrice)}
                       </Text>
                     </View>
                   </>
@@ -722,32 +710,9 @@ export default function BookingDetailsScreen() {
                       </Text>
                     </View>
 
-                    {(booking.platform_fee_user > 0 || booking.gst_user > 0 || (booking.relatedBookings && booking.relatedBookings.length > 0)) ? (
-                      <View style={styles.summaryRow}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          <Text style={styles.summaryLabel}>Platform fee</Text>
-                          <View style={styles.gstTagSmall}>
-                            <Text style={styles.gstTagTextSmall}>inc. GST</Text>
-                          </View>
-                        </View>
-                        <Text style={styles.summaryValue}>
-                          {formatCurrency(
-                            booking.relatedBookings && booking.relatedBookings.length > 0
-                              ? booking.relatedBookings.reduce((acc: number, b: any) => acc + Number(b.platform_fee_user || 0) + Number(b.gst_user || 0), 0)
-                              : ((booking.platform_fee_user || booking.gst_user) ? (Number(booking.platform_fee_user || 0) + Number(booking.gst_user || 0)) : debugUserPlatformFee)
-                          )}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.summaryRow}>
-                        <Text style={styles.summaryLabel}>Taxes & fees</Text>
-                        <Text style={styles.summaryValueMuted}>₹0.00</Text>
-                      </View>
-                    )}
-
                     <View style={styles.divider} />
                     <View style={styles.totalRow}>
-                      <Text style={styles.totalLabel}>Grand total</Text>
+                      <Text style={styles.totalLabel}>Total Payment</Text>
                       <Text style={styles.totalValue}>
                         {formatCurrency(
                           Math.round(
@@ -767,7 +732,13 @@ export default function BookingDetailsScreen() {
                   </View>
                   <View>
                     <Text style={styles.pmLabel}>Payment method</Text>
-                    <Text style={styles.pmValue}>{booking.payment_method === 'cash' ? 'Cash at Venue' : (booking.payment_method?.toUpperCase() || 'PAID ONLINE')}</Text>
+                    <Text style={styles.pmValue}>
+                      {booking.payment_method === 'call_request'
+                        ? 'Booking via Call Request'
+                        : booking.payment_method === 'cash'
+                          ? 'Cash at Venue'
+                          : (booking.payment_method?.toUpperCase() || 'PAID ONLINE')}
+                    </Text>
                   </View>
                 </View>
 
@@ -812,7 +783,7 @@ export default function BookingDetailsScreen() {
                 ["Teams", cricketTeamsLabel || '1 Team'],
                 ["Venue Price", formatCurrency(Number(booking.ground_price || displayTotalAmount) * slotCount)],
                 ["Platform Fee", formatCurrency((Number(booking.platform_fee_user || 0) + Number(booking.gst_user || 0)) * slotCount)],
-                ["Payment", booking.payment_method === 'cash' ? 'Cash at Venue' : 'Online'],
+                ["Payment", booking.payment_method === 'call_request' ? 'Call Request' : booking.payment_method === 'cash' ? 'Cash at Venue' : 'Online'],
                 ["Total Amount", formatCurrency(Math.round(Number(booking.total_charged || displayTotalAmount) * slotCount))],
               ].map(([k, v]) => (
                 <View key={k} style={styles.receiptRow}>

@@ -26,7 +26,7 @@ import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import { formatCurrency, formatDateDDMMYYYY, formatTime } from '@/utils/helpers';
 import { makeGroundPath } from '@/utils/groundSlug';
-import { CreditCard, ShieldCheck, Clock, Calendar, MapPin, ChevronLeft, ArrowLeft, ChevronRight, Wallet, Users, X, Ticket, ShoppingBag, Star, Zap, Smartphone, Globe, MessageSquare, Headphones, Banknote, Maximize, Home, Bath, Car, Shirt, Layers, Target, Waves, Lock } from 'lucide-react-native';
+import { CreditCard, ShieldCheck, Clock, Calendar, MapPin, ChevronLeft, ArrowLeft, ChevronRight, Wallet, Users, X, Ticket, ShoppingBag, Star, Zap, Smartphone, Globe, MessageSquare, Headphones, Banknote, Maximize, Home, Bath, Car, Shirt, Layers, Target, Waves, Lock, Phone } from 'lucide-react-native';
 import { hoursBetweenBooked, normalizeDbTimeToHHMM } from '@/utils/bookingSlots';
 import { cricketTeamsLabelFromBooking } from '@/utils/cricketGround';
 import { useUI } from '@/contexts/UIContext';
@@ -86,6 +86,7 @@ export default function CheckoutScreen() {
     const [errorModalVisible, setErrorModalVisible] = useState(false);
     const [errorModalTitle, setErrorModalTitle] = useState('');
     const [errorModalMessage, setErrorModalMessage] = useState('');
+    const [callRequested, setCallRequested] = useState(false);
 
     // Stable random counts for social proof (1-5) based on booking ID
     const { randomBookedCount, randomSlotsLeft } = React.useMemo(() => {
@@ -1106,6 +1107,80 @@ export default function CheckoutScreen() {
         }
     };
 
+    const handleRequestCall = async () => {
+        if (!booking) return;
+
+        const phoneToUse = (contactPhone || profile?.phone || '').trim();
+        if (!phoneToUse) {
+            setErrorModalTitle('Phone Number Required');
+            setErrorModalMessage('Please enter your phone number in Contact Details so our team can call you to confirm your booking.');
+            setErrorModalVisible(true);
+            return;
+        }
+
+        try {
+            setProcessing(true);
+
+            const notesParts = [
+                bookingNotes?.trim(),
+                `Call request phone: ${phoneToUse}`,
+                contactEmail?.trim() ? `Email: ${contactEmail.trim()}` : null,
+            ].filter(Boolean);
+
+            if (booking.isNew) {
+                const { data: inserted, error: insertError } = await supabase
+                    .from('bookings')
+                    .insert({
+                        user_id: user?.id,
+                        ground_id: booking.ground_id,
+                        booking_date: booking.booking_date,
+                        start_time: booking.start_time,
+                        end_time: booking.end_time,
+                        total_hours: Number(booking.total_hours || 1),
+                        price_per_hour: Number(booking.price_per_hour || 0),
+                        ground_price: baseGroundPrice,
+                        discount_amount: discountAmount,
+                        platform_fee_user: 0,
+                        gst_user: 0,
+                        total_amount: totalPayable,
+                        team_type: booking.team_type || null,
+                        booked_for_name: bookedForName || profile?.full_name || '',
+                        payment_method: 'call_request',
+                        status: 'pending',
+                        notes: notesParts.join(' | '),
+                    })
+                    .select('id')
+                    .single();
+
+                if (insertError) throw insertError;
+                setCallRequested(true);
+                if (inserted?.id) {
+                    router.replace(`/bookings/${inserted.id}?completed=true` as any);
+                }
+            } else {
+                const { error: updateError } = await supabase
+                    .from('bookings')
+                    .update({
+                        payment_method: 'call_request',
+                        status: 'pending',
+                        notes: notesParts.join(' | '),
+                    })
+                    .eq('id', booking.id);
+
+                if (updateError) throw updateError;
+                setCallRequested(true);
+                router.replace(`/bookings/${booking.id}?completed=true` as any);
+            }
+        } catch (error: any) {
+            console.error('Request call error:', error);
+            setErrorModalTitle('Request Failed');
+            setErrorModalMessage(error.message || 'Could not submit your call request. Please try again.');
+            setErrorModalVisible(true);
+        } finally {
+            setProcessing(false);
+        }
+    };
+
     const handlePayment = async () => {
         if (selectedGateway === 'wallet') {
             return handleWalletPayment();
@@ -1672,135 +1747,49 @@ export default function CheckoutScreen() {
                             </View>
                         </View>
 
-                        {/* Payment Method Selector */}
+                        {/* Request a Call for Booking (No Payment) */}
                         <View style={{ marginBottom: 24 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-                                <CreditCard size={18} color="#0F172A" />
-                                <RNText style={{ fontSize: 15, fontWeight: Platform.OS === 'web' ? '700' : '500', color: '#0F172A', fontFamily: 'Inter' }}>Payment Method</RNText>
+                                <Phone size={18} color="#0F172A" />
+                                <RNText style={{ fontSize: 15, fontWeight: Platform.OS === 'web' ? '700' : '500', color: '#0F172A', fontFamily: 'Inter' }}>Request a Call for Booking</RNText>
                             </View>
 
-                            <View style={styles.methodListNew}>
-                                {/* Wallet Option */}
-                                <TouchableOpacity
-                                    style={[styles.methodItemNew, selectedGateway === 'wallet' && { backgroundColor: '#F8FAFC' }]}
-                                    onPress={() => {
-                                        setSelectedGateway('wallet');
-                                        setWalletAmountUsed(Math.min(walletBalance, totalPayable));
-                                    }}
-                                >
-                                    <View style={styles.methodIconBoxNew}><Wallet size={20} color={selectedGateway === 'wallet' ? '#01e669' : '#64748B'} /></View>
-                                    <View style={{ flex: 1 }}>
-                                        <RNText style={[styles.methodLabelNew, selectedGateway === 'wallet' && styles.methodLabelActiveNew]}>Wallet Balance</RNText>
-                                        <RNText style={styles.methodSubtitleNew}>
-                                            Available: {walletBalance < 0 ? `₹-(${formatCurrency(Math.abs(walletBalance)).replace('₹', '')})` : formatCurrency(walletBalance)}
-                                        </RNText>
-                                    </View>
-                                    <View style={[styles.radioOuter, selectedGateway === 'wallet' && styles.radioOuterActive]}>
-                                        {selectedGateway === 'wallet' && <View style={[styles.radioInner, { backgroundColor: '#01e669' }]} />}
-                                    </View>
-                                </TouchableOpacity>
-
-                                {!isGroundOwnerOrAdmin && (
-                                    <>
-                                        {/* UPI */}
-                                        <TouchableOpacity
-                                            style={[styles.methodItemNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'upi') && { backgroundColor: '#F8FAFC' }]}
-                                            onPress={() => { setSelectedGateway('razorpay'); setSelectedSubMethod('upi'); }}
-                                        >
-                                            <View style={styles.methodIconBoxNew}><Smartphone size={20} color={(selectedGateway === 'razorpay' && selectedSubMethod === 'upi') ? '#01e669' : '#64748B'} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <RNText style={[styles.methodLabelNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'upi') && styles.methodLabelActiveNew]}>UPI (PhonePe, GPay, etc)</RNText>
-                                                <RNText style={styles.methodSubtitleNew}>Instant and Secure</RNText>
-                                            </View>
-                                            <View style={[styles.radioOuter, (selectedGateway === 'razorpay' && selectedSubMethod === 'upi') && styles.radioOuterActive]}>
-                                                {(selectedGateway === 'razorpay' && selectedSubMethod === 'upi') && <View style={[styles.radioInner, { backgroundColor: '#01e669' }]} />}
-                                            </View>
-                                        </TouchableOpacity>
-
-                                        {/* Cards */}
-                                        <TouchableOpacity
-                                            style={[styles.methodItemNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'card') && { backgroundColor: '#F8FAFC' }]}
-                                            onPress={() => { setSelectedGateway('razorpay'); setSelectedSubMethod('card'); }}
-                                        >
-                                            <View style={styles.methodIconBoxNew}><CreditCard size={20} color={(selectedGateway === 'razorpay' && selectedSubMethod === 'card') ? '#01e669' : '#64748B'} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <RNText style={[styles.methodLabelNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'card') && styles.methodLabelActiveNew]}>Cards (Credit/Debit)</RNText>
-                                                <RNText style={styles.methodSubtitleNew}>Visa, Mastercard, RuPay</RNText>
-                                            </View>
-                                            <View style={[styles.radioOuter, (selectedGateway === 'razorpay' && selectedSubMethod === 'card') && styles.radioOuterActive]}>
-                                                {(selectedGateway === 'razorpay' && selectedSubMethod === 'card') && <View style={styles.radioInner} />}
-                                            </View>
-                                        </TouchableOpacity>
-
-                                        {/* Net Banking */}
-                                        <TouchableOpacity
-                                            style={[styles.methodItemNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'netbanking') && { backgroundColor: '#F8FAFC' }]}
-                                            onPress={() => { setSelectedGateway('razorpay'); setSelectedSubMethod('netbanking'); }}
-                                        >
-                                            <View style={styles.methodIconBoxNew}><Globe size={20} color={(selectedGateway === 'razorpay' && selectedSubMethod === 'netbanking') ? '#01e669' : '#64748B'} /></View>
-                                            <View style={{ flex: 1 }}>
-                                                <RNText style={[styles.methodLabelNew, (selectedGateway === 'razorpay' && selectedSubMethod === 'netbanking') && styles.methodLabelActiveNew]}>Net Banking</RNText>
-                                                <RNText style={styles.methodSubtitleNew}>All major Indian banks</RNText>
-                                            </View>
-                                            <View style={[styles.radioOuter, (selectedGateway === 'razorpay' && selectedSubMethod === 'netbanking') && styles.radioOuterActive]}>
-                                                {(selectedGateway === 'razorpay' && selectedSubMethod === 'netbanking') && <View style={styles.radioInner} />}
-                                            </View>
-                                        </TouchableOpacity>
-                                    </>
-                                )}
-                                {isGroundOwnerOrAdmin && (
-                                    <TouchableOpacity
-                                        style={[styles.methodItemNew, selectedGateway === 'cash' && { backgroundColor: '#F8FAFC' }, { borderBottomWidth: 0 }]}
-                                        onPress={() => setSelectedGateway('cash')}
-                                    >
-                                        <View style={styles.methodIconBoxNew}><Banknote size={20} color={selectedGateway === 'cash' ? '#01e669' : '#64748B'} /></View>
-                                        <View style={{ flex: 1 }}>
-                                            <RNText style={[styles.methodLabelNew, selectedGateway === 'cash' && styles.methodLabelActiveNew]}>Cash</RNText>
-                                            <RNText style={styles.methodSubtitleNew}>Bypass online gateway</RNText>
-                                        </View>
-                                        <View style={[styles.radioOuter, selectedGateway === 'cash' && styles.radioOuterActive]}>
-                                            {selectedGateway === 'cash' && <View style={styles.radioInner} />}
-                                        </View>
-                                    </TouchableOpacity>
-                                )}
+                            <View style={{ backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0', borderRadius: 12, padding: 16, gap: 6 }}>
+                                <RNText style={{ fontSize: 14, fontWeight: '600', color: '#166534', fontFamily: 'Inter' }}>
+                                    No online payment required right now
+                                </RNText>
+                                <RNText style={{ fontSize: 13, color: '#15803D', lineHeight: 19, fontFamily: 'Inter' }}>
+                                    Submit your selected slots and our team will call you on {contactPhone || profile?.phone || 'your phone number'} to confirm availability and complete your booking.
+                                </RNText>
                             </View>
-
-                            {selectedGateway === 'cash' && (
-                                <View style={styles.cashFieldsContainer}>
-                                    <View style={styles.cashFieldsRow}>
-                                        <View style={styles.cashFieldColumn}>
-                                            <RNText style={styles.cashAmountLabel}>Actual Amount (₹)</RNText>
-                                            <RNTextInput
-                                                style={styles.cashAmountInput}
-                                                placeholder=""
-                                                value={customCashAmount}
-                                                onChangeText={setCustomCashAmount}
-                                                keyboardType="numeric"
-                                            />
-                                        </View>
-                                        <View style={styles.cashFieldColumn}>
-                                            <RNText style={styles.cashAmountLabel}>Booked For (Name)</RNText>
-                                            <RNTextInput
-                                                style={styles.cashAmountInput}
-                                                placeholder=""
-                                                value={bookedForName}
-                                                onChangeText={setBookedForName}
-                                            />
-                                        </View>
-                                    </View>
-                                </View>
-                            )}
                         </View>
 
-                        {/* Confirm & Pay Button */}
+                        {/* Request a Call Button */}
                         <View style={{ marginTop: 8 }}>
-                            <SlideToConfirm
-                                onConfirm={handlePayment}
-                                label="Slide to Confirm Booking"
-                                confirmLabel="Booking Confirmed!"
-                                color="#01b854"
-                                disabled={!selectedGateway || processing}
-                            />
+                            <TouchableOpacity
+                                onPress={handleRequestCall}
+                                disabled={processing || callRequested}
+                                activeOpacity={0.85}
+                                style={{
+                                    height: 52,
+                                    borderRadius: 12,
+                                    backgroundColor: callRequested ? '#16A34A' : '#01b854',
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 10,
+                                    opacity: processing ? 0.7 : 1,
+                                }}
+                            >
+                                {processing ? (
+                                    <ActivityIndicator size="small" color="#FFFFFF" />
+                                ) : (
+                                    <Phone size={18} color="#FFFFFF" />
+                                )}
+                                <RNText style={{ fontSize: 16, fontWeight: '700', color: '#FFFFFF', fontFamily: 'Inter' }}>
+                                    {callRequested ? 'Call Requested!' : 'Request a Call for Booking'}
+                                </RNText>
+                            </TouchableOpacity>
                         </View>
 
 
@@ -2369,15 +2358,15 @@ export default function CheckoutScreen() {
                     </View>
                 </View>
 
-                {/* 6. Confirm Button & Secure Footer */}
+                {/* 6. Request a Call Button */}
                 <TouchableOpacity
-                    onPress={handlePayment}
-                    disabled={processing}
+                    onPress={handleRequestCall}
+                    disabled={processing || callRequested}
                     activeOpacity={0.8}
                     style={{
                         height: 52,
                         borderRadius: 12,
-                        backgroundColor: '#0F172A',
+                        backgroundColor: callRequested ? '#16A34A' : '#01b854',
                         flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -2387,10 +2376,16 @@ export default function CheckoutScreen() {
                         shadowOpacity: 0.15,
                         shadowRadius: 8,
                         elevation: 3,
+                        opacity: processing ? 0.7 : 1,
                     }}
                 >
+                    {processing ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                        <Phone size={18} color="#FFFFFF" />
+                    )}
                     <RNText style={{ fontSize: 16, fontWeight: '600', color: '#FFFFFF', fontFamily: 'Inter' }}>
-                        Confirm
+                        {callRequested ? 'Call Requested!' : 'Request a Call for Booking'}
                     </RNText>
                 </TouchableOpacity>
 
